@@ -14,46 +14,20 @@ Imports System.Windows.Forms
 Friend Module Common
 #Region "Helper"
     ''' <summary>
-    ''' Kiểm tra nhanh endpoint update có phản hồi hay không.
-    ''' </summary>
-    ''' <returns>True nếu kết nối tới endpoint cơ sở thành công.</returns>
-    Private Function IsNetAvail() As Boolean
-        Try
-            Dim request = DirectCast(WebRequest.Create(New Uri(My.Resources.link_base)), HttpWebRequest)
-            request.Timeout = 5000
-            request.ReadWriteTimeout = 5000
-
-            Using response As WebResponse = request.GetResponse()
-            End Using
-
-            Return True
-        Catch ex As Exception
-            Return False
-        End Try
-    End Function
-
-    ''' <summary>
     ''' Kiểm tra phiên bản mới và mở form cập nhật khi server báo khác phiên bản hiện tại.
     ''' </summary>
     Private Sub ChkUpd()
         HdrSty("アップデートの確認...")
 
-        If Not IsNetAvail() Then
+        Dim info As UpdateInfo = Nothing
+        If Not TryGetUpdate(info) Then
             Return
         End If
 
-        Try
-            Using webClient As New WebClient()
-                If Not webClient.DownloadString(My.Resources.link_ver).Contains(My.Resources.app_ver) Then
-                    MsgBox($"「{My.Resources.app_true_name}」新しいバージョンが利用可能！", 262144, Title:="更新")
-                    Using frmUpd As New FrmUpdate()
-                        frmUpd.ShowDialog()
-                    End Using
-                End If
-            End Using
-        Catch ex As Exception
-            ErrSty("アップデートの確認に失敗しました。既存バージョンで続行します..." & vbCrLf)
-        End Try
+        MsgBox($"「{My.Resources.app_true_name}」新しいバージョンが利用可能！", 262144, Title:="更新")
+        Using frmUpd As New FrmUpdate With {.Pending = info}
+            frmUpd.ShowDialog()
+        End Using
     End Sub
 
     ''' <summary>

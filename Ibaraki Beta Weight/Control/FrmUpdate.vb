@@ -11,6 +11,16 @@ Imports System.Windows.Forms.Keys
 Public Class FrmUpdate
 #Region "Fields"
     Private ReadOnly _wc As New WebClient
+    Private _downloadSucceeded As Boolean
+    Private _lastProgress As Date
+    Private Const STALL_SECONDS As Integer = 60
+#End Region
+
+#Region "Properties"
+    ''' <summary>
+    ''' Bản cập nhật cần tải (URL và SHA-256), do ChkUpd gán trước khi ShowDialog.
+    ''' </summary>
+    Friend Property Pending As UpdateInfo
 #End Region
 
 #Region "Overridden"
@@ -49,14 +59,19 @@ Public Class FrmUpdate
     ''' </summary>
     Private Sub FrmUpdate_Shown(sender As Object, e As EventArgs) Handles MyBase.Shown
         FIFrm()
+        If Pending Is Nothing Then
+            Close()
+            Return
+        End If
         CrtDirAdv(FRNT_PATH)
         DelFileAdv(FILE_SETUP_ADR)
         AddHandler _wc.DownloadProgressChanged, AddressOf Upd_DownloadProgressChanged
         AddHandler _wc.DownloadFileCompleted, AddressOf Upd_DownloadFileCompleted
 
         Try
-            Dim setupUrl As String = _wc.DownloadString(My.Resources.link_app).Trim()
-            _wc.DownloadFileAsync(New Uri(setupUrl), FILE_SETUP_ADR)
+            _lastProgress = Now
+            tmrMain.StrtAdv()
+            _wc.DownloadFileAsync(Pending.Url, FILE_SETUP_ADR)
         Catch ex As Exception
             MessageBox.Show("アップデートを開始できませんでした。", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error)
             Close()
@@ -67,6 +82,7 @@ Public Class FrmUpdate
     ''' Cập nhật dung lượng, phần trăm và độ rộng thanh progress trong lúc download.
     ''' </summary>
     Private Sub Upd_DownloadProgressChanged(sender As Object, e As DownloadProgressChangedEventArgs)
+        _lastProgress = Now
         Dim receivedMb As String = (e.BytesReceived / 1024D / 1024D).ToString("0.00")
         If e.TotalBytesToReceive > 0 Then
             Dim totalMb As String = (e.TotalBytesToReceive / 1024D / 1024D).ToString("0.00")
@@ -83,12 +99,15 @@ Public Class FrmUpdate
     ''' Đóng form khi download hoàn tất, hoặc báo lỗi nếu file không tải được.
     ''' </summary>
     Private Sub Upd_DownloadFileCompleted(sender As Object, e As AsyncCompletedEventArgs)
-        If e.Cancelled OrElse e.Error IsNot Nothing Then
-            MessageBox.Show("アップデートのダウンロードに失敗しました。", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        tmrMain.StopAdv()
+        If e.Cancelled OrElse e.Error IsNot Nothing OrElse Not IsFileSha256(FILE_SETUP_ADR, Pending.Sha256) Then
+            DelFileAdv(FILE_SETUP_ADR)
+            MessageBox.Show("アップデートのダウンロードまたは検証に失敗しました。", "エラー", MessageBoxButtons.OK, MessageBoxIcon.Error)
             Close()
             Return
         End If
 
+        _downloadSucceeded = True
         lblPercent.Text = "100%"
         pnlProgressBar.Width = pnlMain.Width
         Close()
@@ -98,9 +117,10 @@ Public Class FrmUpdate
     ''' Timer dự phòng cho designer cũ; workflow hiện đóng bằng DownloadFileCompleted.
     ''' </summary>
     Private Sub TmrMain_Tick(sender As Object, e As EventArgs) Handles tmrMain.Tick
-        If lblPercent.Text = "100%" Then
+        ' Hủy tải khi không nhận thêm dữ liệu trong STALL_SECONDS giây
+        If (Now - _lastProgress).TotalSeconds > STALL_SECONDS Then
             tmrMain.StopAdv()
-            Close()
+            _wc.CancelAsync()
         End If
     End Sub
 
@@ -119,7 +139,7 @@ Public Class FrmUpdate
         RemoveHandler _wc.DownloadFileCompleted, AddressOf Upd_DownloadFileCompleted
         _wc.Dispose()
 
-        If File.Exists(FILE_SETUP_ADR) Then
+        If _downloadSucceeded AndAlso File.Exists(FILE_SETUP_ADR) Then
             Process.Start(FILE_SETUP_ADR)
             KillPrcs(My.Resources.app_name)
         End If
